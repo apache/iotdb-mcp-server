@@ -37,6 +37,16 @@ from iotdb_mcp_server.services.runtime_policy import (
 )  # noqa: E402
 
 
+def _payload(response):
+    """Return the JSON envelope of a tool result.
+
+    fastmcp returns a CallToolResult in some versions and the bare content list
+    in others, and the suite has to run against whichever is installed.
+    """
+    content = getattr(response, "content", response)
+    return json.loads(content[0].text)["payload"]
+
+
 class RuntimePolicyTest(unittest.TestCase):
     def setUp(self) -> None:
         self.enterContext(patch.dict(os.environ, {}, clear=True))
@@ -435,7 +445,7 @@ class RuntimePolicyTest(unittest.TestCase):
                     "set_iotdb_session_policy", {"preset": "readonly"}
                 )
                 response = await client.call_tool("reset_iotdb_session_policy", {})
-                pending = json.loads(response.content[0].text)["payload"]
+                pending = _payload(response)
                 self.assertFalse(pending["applied"])
                 # Exercise the independent administrative process, not a tool or
                 # an in-process callback that an agent could supply itself.
@@ -456,9 +466,7 @@ class RuntimePolicyTest(unittest.TestCase):
                 )
                 self.assertEqual(decision.returncode, 0, decision.stderr)
                 response = await client.call_tool("reset_iotdb_session_policy", {})
-                self.assertTrue(
-                    json.loads(response.content[0].text)["payload"]["applied"]
-                )
+                self.assertTrue(_payload(response)["applied"])
 
         asyncio.run(exercise())
 
