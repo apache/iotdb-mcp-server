@@ -1,3 +1,21 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
 from __future__ import annotations
 
 import asyncio
@@ -35,6 +53,16 @@ from iotdb_mcp_server.services.write import _assert_write_permission  # noqa: E4
 from iotdb_mcp_server.services.runtime_policy import (
     register_runtime_policy_tools,
 )  # noqa: E402
+
+
+def _payload(response):
+    """Return the JSON envelope of a tool result.
+
+    fastmcp returns a CallToolResult in some versions and the bare content list
+    in others, and the suite has to run against whichever is installed.
+    """
+    content = getattr(response, "content", response)
+    return json.loads(content[0].text)["payload"]
 
 
 class RuntimePolicyTest(unittest.TestCase):
@@ -435,7 +463,7 @@ class RuntimePolicyTest(unittest.TestCase):
                     "set_iotdb_session_policy", {"preset": "readonly"}
                 )
                 response = await client.call_tool("reset_iotdb_session_policy", {})
-                pending = json.loads(response.content[0].text)["payload"]
+                pending = _payload(response)
                 self.assertFalse(pending["applied"])
                 # Exercise the independent administrative process, not a tool or
                 # an in-process callback that an agent could supply itself.
@@ -456,9 +484,7 @@ class RuntimePolicyTest(unittest.TestCase):
                 )
                 self.assertEqual(decision.returncode, 0, decision.stderr)
                 response = await client.call_tool("reset_iotdb_session_policy", {})
-                self.assertTrue(
-                    json.loads(response.content[0].text)["payload"]["applied"]
-                )
+                self.assertTrue(_payload(response)["applied"])
 
         asyncio.run(exercise())
 

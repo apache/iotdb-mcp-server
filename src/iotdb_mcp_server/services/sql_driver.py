@@ -191,24 +191,20 @@ def _parse_mode() -> str:
 
 
 def _strip_single_trailing_semicolon(sql: str, empty_message: str) -> str:
+    """Strip one trailing semicolon and reject anything after a separator.
+
+    IoTDB escapes a quote by doubling it, never with a backslash, so a
+    backslash must not swallow the closing quote of a literal here.
+    """
     cleaned = sql.strip()
     if not cleaned:
         raise ValueError(empty_message)
 
     quote: str | None = None
-    escaped = False
     semicolon_indexes: list[int] = []
     index = 0
     while index < len(cleaned):
         char = cleaned[index]
-        if escaped:
-            escaped = False
-            index += 1
-            continue
-        if char == "\\" and quote:
-            escaped = True
-            index += 1
-            continue
         if quote:
             if char == quote:
                 if index + 1 < len(cleaned) and cleaned[index + 1] == quote:
@@ -238,13 +234,19 @@ def _normalize_for_prefix(sql: str) -> str:
     return re.sub(r"\s+", " ", sql).strip().upper()
 
 
-def _top_level_sql_keywords(sql: str) -> list[str]:
-    """Return unquoted SQL words outside parentheses and comments."""
+def _top_level_sql_keywords(sql: str, dialect: str = "tree") -> list[str]:
+    """Return unquoted SQL words outside parentheses and dialect comments.
+
+    Only the table-model grammar lexes comments. The tree lexer has none, so
+    `--1 ` there is the arithmetic `- -1 ` and an INTO behind it is a real
+    clause that must stay visible to the SELECT INTO check.
+    """
     keywords: list[str] = []
     token: list[str] = []
     quote: str | None = None
     depth = 0
     index = 0
+    comments_are_lexed = dialect == "table"
 
     def flush_token() -> None:
         if token:
@@ -261,9 +263,6 @@ def _top_level_sql_keywords(sql: str) -> list[str]:
                     index += 2
                     continue
                 quote = None
-            elif char == "\\":
-                index += 2
-                continue
             index += 1
             continue
 
@@ -272,12 +271,12 @@ def _top_level_sql_keywords(sql: str) -> list[str]:
             quote = char
             index += 1
             continue
-        if char == "-" and next_char == "-":
+        if comments_are_lexed and char == "-" and next_char == "-":
             flush_token()
             newline = sql.find("\n", index + 2)
             index = len(sql) if newline < 0 else newline + 1
             continue
-        if char == "/" and next_char == "*":
+        if comments_are_lexed and char == "/" and next_char == "*":
             flush_token()
             comment_end = sql.find("*/", index + 2)
             index = len(sql) if comment_end < 0 else comment_end + 2
@@ -302,9 +301,33 @@ def _top_level_sql_keywords(sql: str) -> list[str]:
     return keywords
 
 
-def _select_writes_results(sql: str) -> bool:
-    keywords = _top_level_sql_keywords(sql)
-    return bool(keywords and keywords[0] == "SELECT" and "INTO" in keywords[1:])
+_SELECT_INTO_LEAD_KEYWORDS = frozenset({"SELECT", "EXPLAIN", "WITH"})
+
+
+def _select_writes_results(sql: str, dialect: str = "tree") -> bool:
+    # EXPLAIN/EXPLAIN ANALYZE wraps a selectStatement, so a wrapped SELECT INTO
+    # still writes, and a table-model WITH can wrap an INSERT INTO. DEBUG is not
+    # whitelisted and never reaches execution.
+    keywords = _top_level_sql_keywords(sql, dialect=dialect)
+    if not keywords or keywords[0] not in _SELECT_INTO_LEAD_KEYWORDS:
+        return False
+    return "INTO" in keywords[1:]
+
+
+def normalize_readonly_sql(sql: str, dialect: str) -> str:
+    """Normalize one statement for a read-only tool and reject SELECT INTO.
+
+    select_query / read_query / export_* hand agent SQL to the server directly,
+    so they need the same SELECT INTO gate as the SQL driver. Anything that
+    writes through a query statement must not reach the server from a tool that
+    advertises itself as a read.
+    """
+    normalized = _normalize_sql(sql)
+    if _select_writes_results(normalized, dialect=dialect):
+        raise ValueError(
+            "SELECT ... INTO writes data and is not allowed on a read-only tool."
+        )
+    return normalized
 
 
 def _matches_prefix(normalized_upper: str, prefix: str) -> bool:
@@ -347,10 +370,16 @@ def _resolve_whitelists(sql_dialect: str) -> dict[str, tuple[str, ...]]:
     }
 
 
-def _classify_sql(sql: str, whitelists: dict[str, tuple[str, ...]]) -> tuple[str, str]:
+def _classify_sql(
+    sql: str,
+    whitelists: dict[str, tuple[str, ...]],
+    dialect: str = "tree",
+) -> tuple[str, str]:
+    # The default dialect (tree) adds no comment handling, which fails closed:
+    # an unrecognised INTO stays visible to the SELECT INTO check.
     normalized_upper = _normalize_for_prefix(sql)
 
-    if _select_writes_results(sql):
+    if _select_writes_results(sql, dialect=dialect):
         return "full", "SELECT INTO"
 
     for category in ("readonly", "ddl", "full"):
@@ -484,7 +513,9 @@ def _sql_permission_payload(
     mode: str,
 ) -> dict[str, object]:
     normalized_sql = _normalize_sql(sql)
-    category, matched_prefix = _classify_sql(normalized_sql, whitelists)
+    category, matched_prefix = _classify_sql(
+        normalized_sql, whitelists, selected_config.sql_dialect
+    )
     destructive = _is_destructive_prefix(matched_prefix)
     destructive_confirmation_required = destructive and _env_bool(
         "IOTDB_SQL_DRIVER_REQUIRE_DESTRUCTIVE_CONFIRM", True
@@ -1017,7 +1048,9 @@ def register_sql_driver_tools(mcp, config: Config, logger: logging.Logger) -> No
 
         for item in statements:
             normalized_sql = item["sql"]
-            category, matched_prefix = _classify_sql(normalized_sql, whitelists)
+            category, matched_prefix = _classify_sql(
+                normalized_sql, whitelists, selected_config.sql_dialect
+            )
             if category != "readonly":
                 raise PermissionError(
                     "sql_executor_batch only supports readonly SQL. "
@@ -1252,7 +1285,9 @@ def register_sql_driver_tools(mcp, config: Config, logger: logging.Logger) -> No
         whitelists = _resolve_whitelists(selected_config.sql_dialect)
         with iotdb_target_response_context(selected_config):
             normalized_sql = _normalize_sql(sql)
-            category, matched_prefix = _classify_sql(normalized_sql, whitelists)
+            category, matched_prefix = _classify_sql(
+                normalized_sql, whitelists, selected_config.sql_dialect
+            )
             _assert_sql_driver_permission(
                 selected_config,
                 required_category=category,
