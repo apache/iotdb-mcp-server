@@ -402,5 +402,67 @@ class SqlDriverBatchTest(unittest.TestCase):
             self.assertIn("batch row quota exceeded", payload["results"][1]["error"])
 
 
+class SqlDriverSelectIntoTest(unittest.TestCase):
+    """SELECT INTO must never be classified readonly.
+
+    IoTDB escapes a quote by doubling it and only the table-model grammar
+    lexes comments, so the keyword scan has to follow the target dialect.
+    """
+
+    def classify(self, sql: str, dialect: str = "tree"):
+        return _classify_sql(sql, _resolve_whitelists(dialect), dialect)
+
+    def assert_full(self, sql: str, dialect: str = "tree") -> None:
+        category, matched_prefix = self.classify(sql, dialect)
+        self.assertEqual(category, "full", sql)
+        self.assertEqual(matched_prefix, "SELECT INTO", sql)
+
+    def assert_readonly(self, sql: str, dialect: str = "tree") -> None:
+        category, _ = self.classify(sql, dialect)
+        self.assertEqual(category, "readonly", sql)
+
+    def test_tree_line_comment_does_not_hide_into(self) -> None:
+        # The tree lexer has no comment rule: the server reads `s1 - -1 INTO ...`.
+        self.assert_full("SELECT s1 --1 INTO root.sg_bk2.d1(t1) FROM root.sg.d1")
+
+    def test_table_line_comment_is_a_comment(self) -> None:
+        self.assert_readonly(
+            "SELECT s1 --1 INTO root.sg_bk2.d1(t1) FROM root.sg.d1", "table"
+        )
+
+    def test_tree_block_comment_does_not_hide_into(self) -> None:
+        self.assert_full("SELECT s1 /* x */ INTO root.sg_bk3.d1(t1) FROM root.sg.d1")
+
+    def test_table_block_comment_is_a_comment(self) -> None:
+        self.assert_readonly("SELECT s1 /* INTO root.x.d1(t1) */ FROM t1", "table")
+
+    def test_backslash_does_not_hide_into(self) -> None:
+        self.assert_full(
+            "SELECT concat(CAST(s1 AS text), 'a\\') INTO root.sg_bk7.d1(t1)"
+            " FROM root.sg.d1 WHERE s1 = 1 AND 'b' = 'b'"
+        )
+
+    def test_explain_wrapped_select_into_requires_full(self) -> None:
+        self.assert_full(
+            "EXPLAIN ANALYZE VERBOSE SELECT s1 INTO root.sg_bk5.d1(t1)"
+            " FROM root.sg.d1"
+        )
+
+    def test_explain_without_into_stays_readonly(self) -> None:
+        self.assert_readonly("EXPLAIN SELECT s1 FROM root.sg.d1")
+
+    def test_quoted_into_identifier_stays_readonly(self) -> None:
+        self.assert_readonly("SELECT `into` FROM root.sg.d1")
+
+    def test_literal_into_stays_readonly(self) -> None:
+        self.assert_readonly("SELECT 'INTO' AS label FROM root.sg.d1")
+
+    def test_backslash_does_not_hide_a_second_statement(self) -> None:
+        with self.assertRaisesRegex(ValueError, "single SQL statement"):
+            _resolve_batch_sqls(
+                ["SELECT 'a\\' FROM root.sg.d1; DROP DATABASE root.sg"], None, None
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
