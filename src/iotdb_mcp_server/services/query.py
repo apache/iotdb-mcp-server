@@ -15,6 +15,7 @@ from iotdb_mcp_server.services.json_response import (
     csv_result_payload_response,
     text_payload_response,
 )
+from iotdb_mcp_server.services.sql_driver import normalize_readonly_sql
 from iotdb_mcp_server.services.target_selection import (
     iotdb_target_response_context,
     table_session_pool,
@@ -210,6 +211,9 @@ def register_query_tools(mcp, config: Config, logger: logging.Logger) -> None:
             try:
                 stmt = query_sql.strip().upper()
                 if stmt.startswith("SELECT"):
+                    query_sql = normalize_readonly_sql(
+                        query_sql, selected_config.sql_dialect
+                    )
                     assert_tree_query_shape(query_sql)
                     session = session_pool.get_session()
                     res = session.execute_query_statement(query_sql)
@@ -256,6 +260,9 @@ def register_query_tools(mcp, config: Config, logger: logging.Logger) -> None:
                     raise ValueError(
                         "Only SELECT or SHOW queries are allowed for export"
                     )
+                query_sql = normalize_readonly_sql(
+                    query_sql, selected_config.sql_dialect
+                )
                 if stmt.startswith("SELECT"):
                     assert_tree_query_shape(query_sql)
 
@@ -341,6 +348,9 @@ def register_query_tools(mcp, config: Config, logger: logging.Logger) -> None:
                     or stmt.startswith("DESCRIBE")
                     or stmt.startswith("SHOW")
                 ):
+                    query_sql = normalize_readonly_sql(
+                        query_sql, selected_config.sql_dialect
+                    )
                     res = table_session.execute_query_statement(query_sql)
                     return _prepare_table_res(
                         res,
@@ -392,6 +402,9 @@ def register_query_tools(mcp, config: Config, logger: logging.Logger) -> None:
                         "Only SELECT, SHOW or DESCRIBE queries are allowed for export"
                     )
 
+                query_sql = normalize_readonly_sql(
+                    query_sql, selected_config.sql_dialect
+                )
                 res = table_session.execute_query_statement(query_sql)
                 df = res.todf()
                 table_session.close()

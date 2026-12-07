@@ -301,16 +301,33 @@ def _top_level_sql_keywords(sql: str, dialect: str = "tree") -> list[str]:
     return keywords
 
 
-_SELECT_INTO_LEAD_KEYWORDS = frozenset({"SELECT", "EXPLAIN"})
+_SELECT_INTO_LEAD_KEYWORDS = frozenset({"SELECT", "EXPLAIN", "WITH"})
 
 
 def _select_writes_results(sql: str, dialect: str = "tree") -> bool:
     # EXPLAIN/EXPLAIN ANALYZE wraps a selectStatement, so a wrapped SELECT INTO
-    # still writes. DEBUG is not whitelisted and never reaches execution.
+    # still writes, and a table-model WITH can wrap an INSERT INTO. DEBUG is not
+    # whitelisted and never reaches execution.
     keywords = _top_level_sql_keywords(sql, dialect=dialect)
     if not keywords or keywords[0] not in _SELECT_INTO_LEAD_KEYWORDS:
         return False
     return "INTO" in keywords[1:]
+
+
+def normalize_readonly_sql(sql: str, dialect: str) -> str:
+    """Normalize one statement for a read-only tool and reject SELECT INTO.
+
+    select_query / read_query / export_* hand agent SQL to the server directly,
+    so they need the same SELECT INTO gate as the SQL driver. Anything that
+    writes through a query statement must not reach the server from a tool that
+    advertises itself as a read.
+    """
+    normalized = _normalize_sql(sql)
+    if _select_writes_results(normalized, dialect=dialect):
+        raise ValueError(
+            "SELECT ... INTO writes data and is not allowed on a read-only tool."
+        )
+    return normalized
 
 
 def _matches_prefix(normalized_upper: str, prefix: str) -> bool:
