@@ -28,6 +28,14 @@ permissions:
   contents: read
 
 jobs:
+  license-headers:
+    name: License headers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check license headers
+        uses: apache/skywalking-eyes/header@v0.9.0
+
   unit-tests:
     name: Unit tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
