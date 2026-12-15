@@ -315,17 +315,17 @@ iotdb-mcp-server --mcp-transport streamable-http
 uv run python -m iotdb_mcp_server.server --mcp-transport streamable-http
 ```
 
-The HTTP endpoint listens on `http://127.0.0.1:8000/mcp/` by default. Use
+The HTTP endpoint listens on `http://127.0.0.1:8000/mcp` by default. Use
 `--mcp-http-host`, `--mcp-http-port` and `--mcp-http-path` (or the matching
 `IOTDB_MCP_HTTP_*` environment variables) to change it. Set
 `IOTDB_MCP_HTTP_TOKEN` to require `Authorization: Bearer <token>` on every request.
 
 ```bash
 # Claude Code
-claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp/
+claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp
 
 # Claude Code with a static Bearer token
-claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp/ \
+claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer <token>"
 ```
 
@@ -336,7 +336,7 @@ claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp/ \
   "mcpServers": {
     "iotdb": {
       "type": "http",
-      "url": "http://127.0.0.1:8000/mcp/",
+      "url": "http://127.0.0.1:8000/mcp",
       "headers": {
         "Authorization": "Bearer <token>"
       }
@@ -345,12 +345,10 @@ claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp/ \
 }
 ```
 
-FastMCP 2.8.x (the version this server targets) mounts the endpoint at `/mcp/`
-and answers `/mcp` with a `307` redirect to `/mcp/`. Newer FastMCP releases
-(for example 4.x) match the exact path `/mcp` instead and redirect `/mcp/` to
-`/mcp`. Behind a TLS-terminating reverse proxy, a rewritten redirect can drop
-the `Authorization` header, so use the non-redirecting URL for whichever
-FastMCP version is installed.
+FastMCP 4.x matches the exact path `/mcp` and answers `/mcp/` with a `307`
+redirect to `/mcp`. Use the URL without a trailing slash (the default
+`http://127.0.0.1:8000/mcp`). Behind a TLS-terminating reverse proxy, a
+rewritten redirect can drop the `Authorization` header.
 
 Security notes:
 
@@ -365,6 +363,13 @@ Security notes:
   multi-user hosts; it is a static shared token, not OAuth.
 - Requests carrying an `Origin` header whose host is not loopback are rejected
   with `403` to mitigate DNS rebinding.
+- FastMCP 4.x validates the `Host` header when listening on a loopback address
+  and returns `421` for hosts it does not recognize. A reverse proxy on the
+  same host must forward `Host: 127.0.0.1:<port>` or add the public hostname
+  to `FASTMCP_HTTP_ALLOWED_HOSTS` (for example
+  `FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.com"]'`); binding to a
+  non-loopback address (for example in a container) is not subject to this
+  loopback protection.
 
 Docker example for HTTP mode (the endpoint listens on `0.0.0.0` inside the
 container, while the host publishes it only on loopback):

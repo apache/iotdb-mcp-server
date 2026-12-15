@@ -190,10 +190,10 @@ class TransportConfigTest(unittest.TestCase):
             load_config(env={"IOTDB_MCP_HTTP_TOKEN": "tökén-秘密"})
         self.assertEqual(cm.exception.code, 2)
 
-    def test_endpoint_url_adds_brackets_for_ipv6_and_trailing_slash(self) -> None:
+    def test_endpoint_url_adds_brackets_for_ipv6(self) -> None:
         self.assertEqual(
             TransportConfig(http_host="::1", http_port=8000, http_path="/mcp").endpoint_url(),
-            "http://[::1]:8000/mcp/",
+            "http://[::1]:8000/mcp",
         )
 
 
@@ -251,7 +251,7 @@ class RunMcpServerTest(unittest.TestCase):
         self.assertIs(middleware[0].cls, HttpAccessGuard)
         self.assertIsNone(middleware[0].kwargs.get("token"))
         joined = "\n".join(logs.output)
-        self.assertIn("http://127.0.0.1:8000/mcp/", joined)
+        self.assertIn("at http://127.0.0.1:8000/mcp (auth: none)", joined)
         self.assertIn("auth: none", joined)
 
     def test_streamable_http_run_configuration_with_token_redacts_token(self) -> None:

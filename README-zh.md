@@ -309,16 +309,16 @@ iotdb-mcp-server --mcp-transport streamable-http
 uv run python -m iotdb_mcp_server.server --mcp-transport streamable-http
 ```
 
-HTTP 端点默认监听 `http://127.0.0.1:8000/mcp/`；可用 `--mcp-http-host`、
+HTTP 端点默认监听 `http://127.0.0.1:8000/mcp`；可用 `--mcp-http-host`、
 `--mcp-http-port`、`--mcp-http-path`（或对应的 `IOTDB_MCP_HTTP_*` 环境变量）修改。
 设置 `IOTDB_MCP_HTTP_TOKEN` 后，所有请求都必须携带 `Authorization: Bearer <token>`。
 
 ```bash
 # Claude Code
-claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp/
+claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp
 
 # 带静态 Bearer Token 的 Claude Code 配置
-claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp/ \
+claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer <token>"
 ```
 
@@ -329,7 +329,7 @@ claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp/ \
   "mcpServers": {
     "iotdb": {
       "type": "http",
-      "url": "http://127.0.0.1:8000/mcp/",
+      "url": "http://127.0.0.1:8000/mcp",
       "headers": {
         "Authorization": "Bearer <token>"
       }
@@ -338,10 +338,9 @@ claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp/ \
 }
 ```
 
-FastMCP 2.8.x（本服务器面向的版本）将端点挂载在 `/mcp/`，对 `/mcp` 返回 `307`
-重定向到 `/mcp/`。较新的 FastMCP（例如 4.x）则精确匹配 `/mcp`，把 `/mcp/`
-重定向到 `/mcp`。在 TLS 终止型反向代理后面，被改写的重定向可能丢失
-`Authorization` 头，因此请按实际安装的 FastMCP 版本使用不触发重定向的 URL。
+FastMCP 4.x 精确匹配端点路径 `/mcp`，对 `/mcp/` 返回 `307` 重定向到 `/mcp`。
+请使用不带末尾斜杠的 URL（默认 `http://127.0.0.1:8000/mcp`）。在 TLS 终止型
+反向代理后面，被改写的重定向可能丢失 `Authorization` 头。
 
 安全说明：
 
@@ -352,6 +351,10 @@ FastMCP 2.8.x（本服务器面向的版本）将端点挂载在 `/mcp/`，对 `
 - HTTP 为明文传输。端点不在回环地址时应由反向代理终止 TLS。`IOTDB_MCP_HTTP_TOKEN`
   是可选的，但在多用户主机上应设置；它是静态共享 token，不是 OAuth。
 - 带有 `Origin` 头且其主机不是回环地址的请求会返回 `403`，用于缓解 DNS rebinding。
+- FastMCP 4.x 在监听回环地址时会校验 `Host` 头，对未识别的主机返回 `421`。
+  同机反向代理需要转发 `Host: 127.0.0.1:<port>`，或把对外域名加入
+  `FASTMCP_HTTP_ALLOWED_HOSTS`（例如 `FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.com"]'`）；
+  绑定到非回环地址（例如容器内）不受该回环保护限制。
 
 Docker 的 HTTP 运行示例（容器内监听 `0.0.0.0`，宿主机只发布到回环地址）：
 

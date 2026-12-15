@@ -45,8 +45,7 @@ class TransportConfig:
         host = self.http_host
         if ":" in host and not host.startswith("["):
             host = f"[{host}]"
-        path = self.http_path if self.http_path.endswith("/") else self.http_path + "/"
-        return f"http://{host}:{self.http_port}{path}"
+        return f"http://{host}:{self.http_port}{self.http_path}"
 
 
 def add_transport_arguments(parser: argparse.ArgumentParser) -> None:

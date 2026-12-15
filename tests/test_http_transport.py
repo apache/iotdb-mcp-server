@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+import json
 import os
 import socket
 import subprocess
@@ -26,9 +26,10 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-import httpx
 from fastmcp import Client, FastMCP
 from fastmcp.client.transports import StreamableHttpTransport
 from starlette.middleware import Middleware
@@ -53,6 +54,21 @@ BASE_HEADERS = {
     "Accept": "application/json, text/event-stream",
     "Content-Type": "application/json",
 }
+_HTTP_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def post_status(url: str, body: dict[str, object], headers: dict[str, str]) -> int:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with _HTTP_OPENER.open(request, timeout=5.0) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
 
 
 def build_app(token: str | None = None):
@@ -70,24 +86,14 @@ def free_loopback_port() -> int:
 
 
 class HttpAccessGuardInProcessTest(unittest.TestCase):
-    def setUp(self) -> None:
-        # TestClient restarts the app per request; sse-starlette logs a harmless
-        # cross-event-loop error while tearing down its exit listener.
-        self._logger = logging.getLogger("mcp.server.streamable_http")
-        self._previous_level = self._logger.level
-        self._logger.setLevel(logging.CRITICAL)
-
-    def tearDown(self) -> None:
-        self._logger.setLevel(self._previous_level)
-
     def test_without_token_allows_loopback_or_absent_origin_and_rejects_other_origins(self) -> None:
         app = build_app()
         with TestClient(app) as client:
-            plain = client.post("/mcp/", json=INITIALIZE_BODY, headers=BASE_HEADERS)
+            plain = client.post("/mcp", json=INITIALIZE_BODY, headers=BASE_HEADERS)
             self.assertEqual(plain.status_code, 200)
 
             evil = client.post(
-                "/mcp/",
+                "/mcp",
                 json=INITIALIZE_BODY,
                 headers={**BASE_HEADERS, "Origin": "http://evil.example"},
             )
@@ -95,7 +101,7 @@ class HttpAccessGuardInProcessTest(unittest.TestCase):
             self.assertEqual(evil.json(), {"error": "forbidden_origin"})
 
             local = client.post(
-                "/mcp/",
+                "/mcp",
                 json=INITIALIZE_BODY,
                 headers={**BASE_HEADERS, "Origin": "http://localhost:6274"},
             )
@@ -104,20 +110,20 @@ class HttpAccessGuardInProcessTest(unittest.TestCase):
     def test_with_token_requires_matching_bearer(self) -> None:
         app = build_app(token="test-token")
         with TestClient(app) as client:
-            missing = client.post("/mcp/", json=INITIALIZE_BODY, headers=BASE_HEADERS)
+            missing = client.post("/mcp", json=INITIALIZE_BODY, headers=BASE_HEADERS)
             self.assertEqual(missing.status_code, 401)
             self.assertEqual(missing.headers.get("www-authenticate"), "Bearer")
             self.assertEqual(missing.json(), {"error": "unauthorized"})
 
             wrong = client.post(
-                "/mcp/",
+                "/mcp",
                 json=INITIALIZE_BODY,
                 headers={**BASE_HEADERS, "Authorization": "Bearer wrong-token"},
             )
             self.assertEqual(wrong.status_code, 401)
 
             correct = client.post(
-                "/mcp/",
+                "/mcp",
                 json=INITIALIZE_BODY,
                 headers={**BASE_HEADERS, "Authorization": "Bearer test-token"},
             )
@@ -157,13 +163,12 @@ class StreamableHttpSmokeTest(unittest.TestCase):
                 tool_names = asyncio.run(self._list_tool_names(port, token))
                 self.assertIn("get_iotdb_session_policy", tool_names)
 
-                unauthorized = httpx.post(
-                    f"http://127.0.0.1:{port}/mcp/",
-                    json=INITIALIZE_BODY,
-                    headers=BASE_HEADERS,
-                    timeout=5.0,
+                self.assertEqual(
+                    post_status(
+                        f"http://127.0.0.1:{port}/mcp", INITIALIZE_BODY, BASE_HEADERS
+                    ),
+                    401,
                 )
-                self.assertEqual(unauthorized.status_code, 401)
             finally:
                 proc.terminate()
                 try:
@@ -194,7 +199,7 @@ class StreamableHttpSmokeTest(unittest.TestCase):
 
     async def _list_tool_names(self, port: int, token: str) -> list[str]:
         transport = StreamableHttpTransport(
-            f"http://127.0.0.1:{port}/mcp/",
+            f"http://127.0.0.1:{port}/mcp",
             headers={"Authorization": f"Bearer {token}"},
         )
         async with Client(transport) as client:

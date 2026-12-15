@@ -8,7 +8,7 @@ license = "Apache-2.0"
 license-file="LICENSE"
 requires-python = ">=3.11"
 dependencies = [
-    "fastmcp>=2.8.1",
+    "fastmcp>=4.2.9",
     "apache-iotdb>=2.0.10",
     "openpyxl>=3.1.5"
 ]
