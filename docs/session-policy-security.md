@@ -103,7 +103,8 @@ export TIMESEEK_MCP_PERMISSION_ENFORCEMENT=strict
 - 通用 SQL driver 的模式/白名单与专用 DDL/DML 工具开关分别控制各自入口。
   部署只读时应同时设置 driver 为 readonly 并关闭相关专用写工具；可用 readonly 预设收紧
   session，但其部署上限仍以管理员配置为准。IoTDB 账号权限继续独立生效，建议最小授权。
-- 策略是单个 stdio MCP 进程级别的，不是多租户或多目标独立授权域。
+- 策略是单个 MCP 服务进程（stdio 或 streamable HTTP）级别的，不是多租户或多目标独立授权域。
+  HTTP 模式下所有连接到同一端点的客户端共享策略、target 和审批状态。
   不应把此进程在不同信任级别的客户端间共享；正在执行的 SQL 不承诺被策略收紧立即取消。
 - 相较旧版，配置不再热加载，进程环境变量优先，非法策略值会使初始化失败；
   reset/replace 可能返回待审批而非立即完成。调用方应检查 `payload.applied` 和 `payload.status`。

@@ -36,6 +36,7 @@ from iotdb_mcp_server.services.timeseries import register_timeseries_tools
 from iotdb_mcp_server.services.ttl import register_ttl_tools
 from iotdb_mcp_server.services.udf import register_udf_tools
 from iotdb_mcp_server.services.write import register_write_tools
+from iotdb_mcp_server.transport import run_mcp_server
 
 mcp = FastMCP("iotdb_mcp_server")
 
@@ -69,8 +70,7 @@ register_model_tools(mcp, config, logger)
 
 
 def main() -> None:
-    logger.info("iotdb_mcp_server running with stdio transport")
-    mcp.run(transport="stdio")
+    run_mcp_server(mcp, config.transport, logger)
 
 
 if __name__ == "__main__":
