@@ -26,6 +26,7 @@ from mcp.types import TextContent
 
 from iotdb_mcp_server.config import Config
 from iotdb_mcp_server.services.json_response import error_response, payload_response
+from iotdb_mcp_server.services.sql_driver import normalize_readonly_sql
 from iotdb_mcp_server.services.target_selection import (
     iotdb_target_response_context,
     select_target_config,
@@ -79,6 +80,9 @@ def _normalize_and_validate_sql(
             f"explain_query only supports query-like SQL for {sql_dialect} dialect. "
             f"Allowed prefixes: {', '.join(allowed_prefixes)}"
         )
+    # EXPLAIN ANALYZE runs the wrapped statement, so a wrapped SELECT INTO
+    # writes data even though this tool only returns a plan.
+    target_sql = normalize_readonly_sql(target_sql, sql_dialect)
     if sql_dialect == "tree" and target_upper.startswith("SELECT"):
         assert_tree_query_shape(target_sql)
 
