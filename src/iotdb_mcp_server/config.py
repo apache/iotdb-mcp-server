@@ -25,6 +25,9 @@ from typing import Any
 from iotdb_mcp_server.target_registry import IoTDBTarget
 from iotdb_mcp_server.target_registry import IoTDBTargetRegistry
 from iotdb_mcp_server.target_registry import target_from_mapping
+from iotdb_mcp_server.transport import TransportConfig
+from iotdb_mcp_server.transport import add_transport_arguments
+from iotdb_mcp_server.transport import transport_config_from_args
 
 
 def env_or_default(name: str, default: str) -> str:
@@ -134,6 +137,9 @@ class Config:
     targets_file: str = ""
     targets_json: str = field(default="", repr=False, compare=False)
     targets_file_mtime_ns: int | None = field(default=None, repr=False, compare=False)
+    transport: TransportConfig = field(
+        default_factory=TransportConfig, repr=False, compare=False
+    )
 
     @classmethod
     def from_target(
@@ -216,6 +222,7 @@ class Config:
         Parse command line arguments.
         """
         parser = argparse.ArgumentParser(description="IoTDB MCP Server")
+        add_transport_arguments(parser)
 
         parser.add_argument("--target-id", type=str, default=None, help="Named IoTDB target id")
         parser.add_argument(
@@ -286,6 +293,7 @@ class Config:
         parser.add_argument("--wait-timeout-ms", type=int, default=None)
 
         args = parser.parse_args()
+        transport_config = transport_config_from_args(args, parser)
         targets_file = args.targets_file or os.getenv("TIMESEEK_IOTDB_TARGETS_FILE", "")
         targets_json = os.getenv("TIMESEEK_IOTDB_TARGETS_JSON", "")
         registry = IoTDBTargetRegistry.from_env(
@@ -374,4 +382,5 @@ class Config:
                 config.targets_file_mtime_ns = Path(targets_file).expanduser().stat().st_mtime_ns
             except OSError:
                 config.targets_file_mtime_ns = None
+        config.transport = transport_config
         return config

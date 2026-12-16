@@ -183,6 +183,15 @@ IoTDB MCP Server 支持以下配置选项，可以通过环境变量或命令行
 | --database    | IOTDB_DATABASE    | test      | 表模型: 当前数据库名；树模型: 可选的连接/范围提示，查询仍需显式使用 `root...` 路径 |
 | --sql-dialect | IOTDB_SQL_DIALECT | table     | SQL 方言: tree 或 table |
 | --export-path | IOTDB_EXPORT_PATH | /tmp      | 查询结果导出路径        |
+| --mcp-transport | IOTDB_MCP_TRANSPORT | stdio | MCP 传输方式: stdio 或 streamable-http |
+| --mcp-http-host | IOTDB_MCP_HTTP_HOST | 127.0.0.1 | MCP HTTP 监听地址（不是 IoTDB 地址） |
+| --mcp-http-port | IOTDB_MCP_HTTP_PORT | 8000 | MCP HTTP 监听端口 |
+| --mcp-http-path | IOTDB_MCP_HTTP_PATH | /mcp | MCP HTTP 端点路径 |
+| — | IOTDB_MCP_HTTP_TOKEN | 空 | 可选的 HTTP 静态 Bearer Token |
+
+`--host` / `--port` 配置的是 IoTDB 连接地址；`--mcp-http-*` / `IOTDB_MCP_*`
+配置的是 MCP 服务器的传输方式与监听地址。
+`IOTDB_MCP_HTTP_*` 的值在 `stdio` 模式下也会在启动时校验，非法值会导致退出码 2。
 
 target registry 只保存已经成功登录的连接。先用 `prepare_iotdb_target` 创建
 不含凭据、不可执行 SQL 的临时 candidate，再把用户明确提供的账号密码传给
@@ -286,6 +295,81 @@ uv sync
 ```
 
 > **注意**：请确保将 `--directory` 参数后的路径替换为你实际克隆仓库的路径。
+
+## Streamable HTTP 传输
+
+服务器默认使用 `stdio`。如需通过 streamable HTTP 提供 MCP 服务，请使用
+`--mcp-transport streamable-http`（或设置 `IOTDB_MCP_TRANSPORT=streamable-http`）启动：
+
+```bash
+# console script
+iotdb-mcp-server --mcp-transport streamable-http
+
+# 或在仓库中
+uv run python -m iotdb_mcp_server.server --mcp-transport streamable-http
+```
+
+HTTP 端点默认监听 `http://127.0.0.1:8000/mcp`；可用 `--mcp-http-host`、
+`--mcp-http-port`、`--mcp-http-path`（或对应的 `IOTDB_MCP_HTTP_*` 环境变量）修改。
+设置 `IOTDB_MCP_HTTP_TOKEN` 后，所有请求都必须携带 `Authorization: Bearer <token>`。
+
+```bash
+# Claude Code
+claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp
+
+# 带静态 Bearer Token 的 Claude Code 配置
+claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+等价的 `.mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "iotdb": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+```
+
+FastMCP 4.x 精确匹配端点路径 `/mcp`，对 `/mcp/` 返回 `307` 重定向到 `/mcp`。
+请使用不带末尾斜杠的 URL（默认 `http://127.0.0.1:8000/mcp`）。在 TLS 终止型
+反向代理后面，被改写的重定向可能丢失 `Authorization` 头。
+
+安全说明：
+
+- HTTP 监听地址默认为 `127.0.0.1`。绑定到非回环地址时启动日志会输出警告，因为任何
+  能访问该地址的客户端都可以使用本服务器的凭据和策略调用 IoTDB 工具。
+- 一个 HTTP 服务实例是单一信任域：所有连接到同一端点的客户端共享运行时策略、
+  当前 target 和审批状态。不要把同一实例暴露给不同信任级别的客户端。
+- HTTP 为明文传输。端点不在回环地址时应由反向代理终止 TLS。`IOTDB_MCP_HTTP_TOKEN`
+  是可选的，但在多用户主机上应设置；它是静态共享 token，不是 OAuth。
+- 带有 `Origin` 头且其主机不是回环地址的请求会返回 `403`，用于缓解 DNS rebinding。
+- FastMCP 4.x 在监听回环地址时会校验 `Host` 头，对未识别的主机返回 `421`。
+  同机反向代理需要转发 `Host: 127.0.0.1:<port>`，或把对外域名加入
+  `FASTMCP_HTTP_ALLOWED_HOSTS`（例如 `FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.com"]'`）；
+  绑定到非回环地址（例如容器内）不受该回环保护限制。
+
+Docker 的 HTTP 运行示例（容器内监听 `0.0.0.0`，宿主机只发布到回环地址）：
+
+```bash
+docker run \
+  -p 127.0.0.1:8000:8000 \
+  -e IOTDB_HOST=<your-iotdb-host> \
+  -e IOTDB_PORT=<your-iotdb-port> \
+  -e IOTDB_USER=<your-iotdb-user> \
+  -e IOTDB_PASSWORD=<your-iotdb-password> \
+  -e IOTDB_MCP_TRANSPORT=streamable-http \
+  -e IOTDB_MCP_HTTP_HOST=0.0.0.0 \
+  -e IOTDB_MCP_HTTP_TOKEN=<your-token> \
+  iotdb-mcp-server
+```
 
 ## 错误处理与日志
 

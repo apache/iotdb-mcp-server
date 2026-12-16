@@ -184,6 +184,16 @@ IoTDB MCP Server supports the following configuration options, which can be set 
 | --database    | IOTDB_DATABASE       | test          | Table dialect: current database name. Tree dialect: optional session/root scope hint; queries still use explicit `root...` paths. |
 | --sql-dialect | IOTDB_SQL_DIALECT    | table         | SQL dialect: tree or table       |
 | --export-path | IOTDB_EXPORT_PATH    | /tmp          | Path for exporting query results |
+| --mcp-transport | IOTDB_MCP_TRANSPORT | stdio | MCP transport: stdio or streamable-http |
+| --mcp-http-host | IOTDB_MCP_HTTP_HOST | 127.0.0.1 | MCP HTTP listen address (not the IoTDB host) |
+| --mcp-http-port | IOTDB_MCP_HTTP_PORT | 8000 | MCP HTTP listen port |
+| --mcp-http-path | IOTDB_MCP_HTTP_PATH | /mcp | MCP HTTP endpoint path |
+| — | IOTDB_MCP_HTTP_TOKEN | empty | Optional static Bearer token for HTTP transport |
+
+`--host` and `--port` configure the IoTDB connection; `--mcp-http-*` and
+`IOTDB_MCP_*` configure the MCP server's transport and listen address.
+`IOTDB_MCP_HTTP_*` values are validated at startup even when transport is
+`stdio`; invalid values exit with code 2.
 
 The target registry contains only connections that have completed a successful
 login. Call `prepare_iotdb_target` with non-secret fields, then pass explicitly
@@ -291,6 +301,91 @@ Add the following configuration to Claude Desktop's configuration file:
 ```
 
 > **Note**: Make sure to replace the `--directory` parameter's path with your actual repository clone path.
+
+## Streamable HTTP Transport
+
+By default the server uses `stdio`. To serve MCP over streamable HTTP instead,
+start it with `--mcp-transport streamable-http` (or `IOTDB_MCP_TRANSPORT=streamable-http`):
+
+```bash
+# console script
+iotdb-mcp-server --mcp-transport streamable-http
+
+# or from the repository
+uv run python -m iotdb_mcp_server.server --mcp-transport streamable-http
+```
+
+The HTTP endpoint listens on `http://127.0.0.1:8000/mcp` by default. Use
+`--mcp-http-host`, `--mcp-http-port` and `--mcp-http-path` (or the matching
+`IOTDB_MCP_HTTP_*` environment variables) to change it. Set
+`IOTDB_MCP_HTTP_TOKEN` to require `Authorization: Bearer <token>` on every request.
+
+```bash
+# Claude Code
+claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp
+
+# Claude Code with a static Bearer token
+claude mcp add --transport http iotdb http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+`.mcp.json` equivalent:
+
+```json
+{
+  "mcpServers": {
+    "iotdb": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+```
+
+FastMCP 4.x matches the exact path `/mcp` and answers `/mcp/` with a `307`
+redirect to `/mcp`. Use the URL without a trailing slash (the default
+`http://127.0.0.1:8000/mcp`). Behind a TLS-terminating reverse proxy, a
+rewritten redirect can drop the `Authorization` header.
+
+Security notes:
+
+- The HTTP listener binds to `127.0.0.1` by default. Binding to a non-loopback
+  address triggers a startup warning because every client that can reach it can
+  call IoTDB tools with the server's credentials and policy.
+- One HTTP server instance is a single trust domain: all connected clients
+  share the runtime policy, the active target, and approval state. Do not expose
+  one instance to clients at different trust levels.
+- HTTP is plaintext. Terminate TLS at a reverse proxy when the endpoint is not
+  on loopback. `IOTDB_MCP_HTTP_TOKEN` is optional, but should be set on
+  multi-user hosts; it is a static shared token, not OAuth.
+- Requests carrying an `Origin` header whose host is not loopback are rejected
+  with `403` to mitigate DNS rebinding.
+- FastMCP 4.x validates the `Host` header when listening on a loopback address
+  and returns `421` for hosts it does not recognize. A reverse proxy on the
+  same host must forward `Host: 127.0.0.1:<port>` or add the public hostname
+  to `FASTMCP_HTTP_ALLOWED_HOSTS` (for example
+  `FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.com"]'`); binding to a
+  non-loopback address (for example in a container) is not subject to this
+  loopback protection.
+
+Docker example for HTTP mode (the endpoint listens on `0.0.0.0` inside the
+container, while the host publishes it only on loopback):
+
+```bash
+docker run \
+  -p 127.0.0.1:8000:8000 \
+  -e IOTDB_HOST=<your-iotdb-host> \
+  -e IOTDB_PORT=<your-iotdb-port> \
+  -e IOTDB_USER=<your-iotdb-user> \
+  -e IOTDB_PASSWORD=<your-iotdb-password> \
+  -e IOTDB_MCP_TRANSPORT=streamable-http \
+  -e IOTDB_MCP_HTTP_HOST=0.0.0.0 \
+  -e IOTDB_MCP_HTTP_TOKEN=<your-token> \
+  iotdb-mcp-server
+```
 
 ## Error Handling and Logging
 

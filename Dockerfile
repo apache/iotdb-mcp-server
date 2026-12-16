@@ -31,7 +31,8 @@ COPY . /app
 # Install project dependencies
 RUN pip install --no-cache-dir .
 
-# Expose any necessary ports (if applicable, though MCP uses stdio)
+# MCP defaults to stdio; with IOTDB_MCP_TRANSPORT=streamable-http it listens on port 8000
+EXPOSE 8000
 
 # Run the server
 CMD ["python", "-m", "iotdb_mcp_server.server"]
