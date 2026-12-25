@@ -131,6 +131,34 @@ class ReadOnlySqlGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "INTO"):
             normalize_readonly_sql(sql, "tree")
 
+    def test_rejects_date_literal_directly_followed_by_into(self) -> None:
+        with self.assertRaisesRegex(ValueError, "INTO"):
+            normalize_readonly_sql(
+                "SELECT s1, s1 > 2020-01-01INTO root.lab.c1(s1, t) FROM root.lab.d1",
+                "tree",
+            )
+
+    def test_rejects_exponent_literal_directly_followed_by_into(self) -> None:
+        for literal in ("1e+0", "1e-5", "1e0"):
+            with self.subTest(literal=literal):
+                with self.assertRaisesRegex(ValueError, "INTO"):
+                    normalize_readonly_sql(
+                        f"SELECT s1 * {literal}INTO root.lab.c2(t1) FROM root.lab.d1",
+                        "tree",
+                    )
+
+    def test_allows_numeric_literals_without_into(self) -> None:
+        sql = "SELECT s1, s1 > 2020-01-01, s1 * 1e+0 FROM root.lab.d1"
+        self.assertEqual(normalize_readonly_sql(sql, "tree"), sql)
+
+    def test_allows_identifier_with_embedded_digits(self) -> None:
+        sql = "SELECT s1INTO FROM root.lab.d1"
+        self.assertEqual(normalize_readonly_sql(sql, "tree"), sql)
+
+    def test_allows_quoted_literal_with_date_and_into(self) -> None:
+        sql = "SELECT '2020-01-01INTO' FROM root.lab.d1"
+        self.assertEqual(normalize_readonly_sql(sql, "tree"), sql)
+
     def test_table_line_comment_really_is_a_comment(self) -> None:
         normalized = normalize_readonly_sql(
             "SELECT s1 --1 INTO root.lab.copy(s1) FROM root.lab.d1", "table"
@@ -155,6 +183,14 @@ class ReadOnlySqlGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "INTO"):
             _normalize_and_validate_sql(
                 "tree", "SELECT s1 INTO root.lab.copy(s1) FROM root.lab.d1", True
+            )
+
+    def test_explain_gate_rejects_date_hidden_select_into(self) -> None:
+        with self.assertRaisesRegex(ValueError, "INTO"):
+            _normalize_and_validate_sql(
+                "tree",
+                "SELECT s1, s1 > 2020-01-01INTO root.lab.copy(s1, t) FROM root.lab.d1",
+                True,
             )
 
     def test_explain_gate_keeps_plain_select(self) -> None:

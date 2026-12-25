@@ -112,6 +112,11 @@ class IoTDBTargetCandidateStore:
                 "Target templates cannot contain credentials. Pass username/password "
                 "only to connect_iotdb_target after the user provides them."
             )
+        if "export_path" in spec or "IOTDB_EXPORT_PATH" in spec:
+            raise ValueError(
+                "Target templates cannot set export_path. The export directory is "
+                "administrator configuration via IOTDB_EXPORT_PATH or --export-path."
+            )
         clean = {str(key): value for key, value in spec.items()}
         clean.setdefault("host", "127.0.0.1")
         clean.setdefault("port", 6667)
@@ -177,14 +182,17 @@ def candidate_target(
     *,
     user: str,
     password: str,
+    export_path: str | None = None,
 ) -> IoTDBTarget:
     if not user.strip():
         raise ValueError("IoTDB username cannot be empty.")
     spec = dict(candidate.spec)
+    spec.pop("export_path", None)
+    spec.pop("IOTDB_EXPORT_PATH", None)
     spec["target_id"] = canonical_target_id(spec, user)
     spec["user"] = user
     spec["password"] = password
-    return target_from_mapping(spec)
+    return target_from_mapping(spec, fallback_export_path=export_path or "/tmp")
 
 
 def verify_target_once(target: IoTDBTarget) -> IoTDBTarget:
