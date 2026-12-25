@@ -55,18 +55,64 @@ def _registry(config: Config) -> IoTDBTargetRegistry:
     return registry
 
 
-def _targets_file(config: Config, targets_file: str | None = None) -> Path:
+def _configured_targets_file(config: Config) -> Path | None:
     resolved = (
-        targets_file
-        or config.targets_file
-        or os.getenv("TIMESEEK_IOTDB_TARGETS_FILE", "")
+        config.targets_file or os.getenv("TIMESEEK_IOTDB_TARGETS_FILE", "")
     ).strip()
     if not resolved:
-        raise ValueError(
-            "No IoTDB targets file is configured. Pass targets_file or set "
-            "TIMESEEK_IOTDB_TARGETS_FILE to persist dynamic target changes."
-        )
+        return None
     return Path(resolved).expanduser()
+
+
+def _configured_targets_json(config: Config) -> str:
+    return (
+        config.targets_json or os.getenv("TIMESEEK_IOTDB_TARGETS_JSON", "") or ""
+    ).strip()
+
+
+def _same_file_path(left: Path, right: Path) -> bool:
+    try:
+        return os.path.normcase(str(left.resolve())) == os.path.normcase(
+            str(right.resolve())
+        )
+    except OSError:
+        return False
+
+
+def _resolve_targets_file(
+    config: Config, targets_file: str | None = None
+) -> Path | None:
+    """Resolve the registry path fixed by the server administrator.
+
+    The MCP caller may repeat the configured path, but a different path (or
+    any path when none is configured) is refused, so target tools cannot
+    overwrite another file the service user can write.
+    """
+    configured = _configured_targets_file(config)
+    requested_raw = "" if targets_file is None else str(targets_file).strip()
+    if requested_raw:
+        if configured is None:
+            raise PermissionError(
+                "targets_file is chosen by the server administrator through "
+                "TIMESEEK_IOTDB_TARGETS_FILE; a caller-supplied path is not allowed."
+            )
+        requested = Path(requested_raw).expanduser()
+        if not _same_file_path(requested, configured):
+            raise PermissionError(
+                "targets_file must match the administrator-configured "
+                "TIMESEEK_IOTDB_TARGETS_FILE path."
+            )
+    return configured
+
+
+def _targets_file(config: Config, targets_file: str | None = None) -> Path:
+    path = _resolve_targets_file(config, targets_file)
+    if path is None:
+        raise ValueError(
+            "No IoTDB targets file is configured by the server administrator. "
+            "Set TIMESEEK_IOTDB_TARGETS_FILE to persist dynamic target changes."
+        )
+    return path
 
 
 def _persist_registry(
@@ -151,6 +197,7 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
         persist: bool | None,
         targets_file: str | None,
     ):
+        _resolve_targets_file(config, targets_file)
         registry = _registry(config)
         updated = registry
         duplicate_ids = []
@@ -176,11 +223,7 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
         persist_resolved = (
             persist
             if persist is not None
-            else bool(
-                targets_file
-                or config.targets_file
-                or os.getenv("TIMESEEK_IOTDB_TARGETS_FILE", "")
-            )
+            else _configured_targets_file(config) is not None
         )
         if persist_resolved:
             _persist_registry(config, updated, targets_file)
@@ -283,8 +326,14 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
         When a targets file is configured, the verified credential is persisted
         by default so MCP and iotdb-target-cli read the same target state.
         """
+        _resolve_targets_file(config, targets_file)
         candidate = candidate_store.consume(candidate_id)
-        target = candidate_target(candidate, user=username, password=password)
+        target = candidate_target(
+            candidate,
+            user=username,
+            password=password,
+            export_path=config.export_path or None,
+        )
         try:
             verified = verify_target_once(target)
         except Exception as exc:
@@ -325,6 +374,7 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
         user_confirmed_retry: bool = False,
     ) -> list[TextContent]:
         """Compatibility entry point that verifies credentials before registration."""
+        _resolve_targets_file(config, targets_file)
         if not isinstance(target, dict):
             raise ValueError("target must be an object.")
         username = target.get("user", target.get("username"))
@@ -354,6 +404,7 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
             consumed,
             user=str(username),
             password="" if target["password"] is None else str(target["password"]),
+            export_path=config.export_path or None,
         )
         try:
             verified = verify_target_once(parsed_target)
@@ -395,6 +446,7 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
         target. This tool does not test login and does not try fallback
         passwords.
         """
+        _resolve_targets_file(config, targets_file)
         registry = _registry(config)
         selected_target = registry.resolve_selector(
             target,
@@ -439,6 +491,7 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
         targets_file: str | None = None,
     ) -> list[TextContent]:
         """Remove an IoTDB target from this running MCP process."""
+        _resolve_targets_file(config, targets_file)
         registry = _registry(config)
         updated = registry.without_target(target_id)
         apply_target_registry(
@@ -467,6 +520,7 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
         targets_file: str | None = None,
     ) -> list[TextContent]:
         """Set the default IoTDB target for this running MCP process."""
+        _resolve_targets_file(config, targets_file)
         registry = _registry(config)
         updated = registry.with_default(target_id)
         apply_target_registry(
@@ -493,19 +547,24 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
         targets_file: str | None = None,
         targets_json: str | None = None,
     ) -> list[TextContent]:
-        """Reload IoTDB targets from env, a targets file, or an explicit JSON string."""
-        resolved_file = (
-            targets_file
-            or config.targets_file
-            or os.getenv("TIMESEEK_IOTDB_TARGETS_FILE", "")
-            or None
-        )
-        resolved_json = (
-            targets_json
-            or config.targets_json
-            or os.getenv("TIMESEEK_IOTDB_TARGETS_JSON", "")
-            or None
-        )
+        """Reload IoTDB targets from the administrator-configured sources.
+
+        A caller-supplied targets_file must match TIMESEEK_IOTDB_TARGETS_FILE
+        and a caller-supplied targets_json must match the administrator's
+        TIMESEEK_IOTDB_TARGETS_JSON; arbitrary paths or registry JSON are
+        refused so unverified targets cannot be injected.
+        """
+        file_path = _resolve_targets_file(config, targets_file)
+        resolved_file = str(file_path) if file_path is not None else None
+        configured_json = _configured_targets_json(config)
+        requested_json = "" if targets_json is None else str(targets_json).strip()
+        if requested_json and requested_json != configured_json:
+            raise PermissionError(
+                "targets_json must match the administrator-configured "
+                "TIMESEEK_IOTDB_TARGETS_JSON value; a caller-supplied registry "
+                "JSON is not allowed."
+            )
+        resolved_json = configured_json or None
         registry = IoTDBTargetRegistry.from_env(
             targets_file=resolved_file,
             targets_json=resolved_json,
@@ -517,8 +576,6 @@ def register_target_tools(mcp, config: Config, logger: logging.Logger) -> None:
             except OSError:
                 mtime_ns = None
             config.targets_file = resolved_file
-        if resolved_json:
-            config.targets_json = resolved_json
         apply_target_registry(
             config,
             registry,
