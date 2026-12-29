@@ -216,6 +216,15 @@ iotdb-target-cli --target-id cloud \
   --cli /opt/iotdb/sbin/start-cli.sh -- -e "SHOW VERSION"
 ```
 
+The registry path and registry JSON (`TIMESEEK_IOTDB_TARGETS_FILE`,
+`TIMESEEK_IOTDB_TARGETS_JSON`, or `--targets-file`) are administrator
+configuration. Target tools reject a caller-supplied `targets_file` or
+`targets_json` that differs from the configured value, so an MCP client cannot
+choose the file the registry is written to or inject unverified targets.
+The export directory (`IOTDB_EXPORT_PATH` / `--export-path`) is also
+administrator configuration: target templates cannot set `export_path`, and
+newly connected targets inherit that configured directory.
+
 The wrapper reloads the verified target on every invocation and supplies its
 host, port, dialect, username, and last-known-good password. It does not pass
 `-db` to `start-cli.sh`, because the Java CLI does not support that option;

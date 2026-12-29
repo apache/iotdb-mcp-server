@@ -39,6 +39,7 @@ from iotdb_mcp_server.services.query import (
     _prepare_tree_res,
     sanitize_filename,
 )
+from iotdb_mcp_server.services.sql_driver import normalize_readonly_sql
 from iotdb_mcp_server.services.target_selection import (
     iotdb_target_response_context,
     select_target_config,
@@ -104,7 +105,9 @@ def _validate_where_clause(where_clause: str | None) -> str | None:
 
 def _render_attribute_value(value: Any) -> str:
     text = str(value)
-    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    # IoTDB string literals escape a double quote by doubling it; a backslash
+    # is an ordinary character and never escapes the closing quote.
+    escaped = text.replace('"', '""')
     return f'"{escaped}"'
 
 
@@ -169,7 +172,7 @@ def _build_udf_query_plan(
     if safe_dialect == "tree" and align_by_device:
         clauses.append("ALIGN BY DEVICE")
 
-    sql = " ".join(clauses)
+    sql = normalize_readonly_sql(" ".join(clauses), safe_dialect)
     return {
         "version": "v0",
         "kind": "iotdb_udf_query_plan_ir",
@@ -412,6 +415,7 @@ def register_udf_tools(mcp, config: Config, logger: logging.Logger) -> None:
                 align_by_device=align_by_device,
             )
             sql = plan["sql"]
+            sql = normalize_readonly_sql(sql, selected_config.sql_dialect)
             if selected_config.sql_dialect == "tree":
                 _, session_pool = tree_session_pool(
                     config,
@@ -498,6 +502,7 @@ def register_udf_tools(mcp, config: Config, logger: logging.Logger) -> None:
                 align_by_device=align_by_device,
             )
             sql = plan["sql"]
+            sql = normalize_readonly_sql(sql, selected_config.sql_dialect)
             if selected_config.sql_dialect == "tree":
                 _, session_pool = tree_session_pool(
                     config,

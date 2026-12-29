@@ -240,18 +240,29 @@ def _top_level_sql_keywords(sql: str, dialect: str = "tree") -> list[str]:
     Only the table-model grammar lexes comments. The tree lexer has none, so
     `--1 ` there is the arithmetic `- -1 ` and an INTO behind it is a real
     clause that must stay visible to the SELECT INTO check.
+
+    Numeric literals end at their last digit in the IoTDB lexer: a date such
+    as `2020-01-01` or an exponent such as `1e+0` is a complete token even
+    when INTO immediately follows it. A token that starts with a digit is
+    therefore scanned as a number and split from any following word, while a
+    word that merely contains digits stays one token.
     """
     keywords: list[str] = []
     token: list[str] = []
+    token_is_number = False
+    token_has_exponent = False
     quote: str | None = None
     depth = 0
     index = 0
     comments_are_lexed = dialect == "table"
 
     def flush_token() -> None:
+        nonlocal token_is_number, token_has_exponent
         if token:
             keywords.append("".join(token).upper())
             token.clear()
+        token_is_number = False
+        token_has_exponent = False
 
     while index < len(sql):
         char = sql[index]
@@ -292,7 +303,23 @@ def _top_level_sql_keywords(sql: str, dialect: str = "tree") -> list[str]:
             index += 1
             continue
         if depth == 0 and (char.isalnum() or char == "_"):
-            token.append(char)
+            if token_is_number:
+                if char.isdigit():
+                    token.append(char)
+                elif (
+                    char in {"e", "E"}
+                    and not token_has_exponent
+                    and all(item.isdigit() for item in token)
+                ):
+                    token.append(char)
+                    token_has_exponent = True
+                else:
+                    flush_token()
+                    token.append(char)
+            else:
+                if not token and char.isdigit():
+                    token_is_number = True
+                token.append(char)
         else:
             flush_token()
         index += 1

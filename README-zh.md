@@ -212,6 +212,13 @@ iotdb-target-cli --target-id cloud \
   --cli /opt/iotdb/sbin/start-cli.sh -- -e "SHOW VERSION"
 ```
 
+registry 路径与 registry JSON（`TIMESEEK_IOTDB_TARGETS_FILE`、
+`TIMESEEK_IOTDB_TARGETS_JSON` 或 `--targets-file`）属于管理员配置。target
+工具会拒绝与配置不同的调用方 `targets_file` / `targets_json`，避免 MCP 客户端
+自行选择 registry 写入文件或注入未验证的 target。
+导出目录（`IOTDB_EXPORT_PATH` / `--export-path`）同样属于管理员配置：target
+模板不能设置 `export_path`，新连接的 target 会继承该配置的导出目录。
+
 wrapper 每次启动都会重新加载已验证 target，并注入 host、port、方言、用户名和
 last-known-good 密码。Java CLI 不支持 `-db`，因此 wrapper 不会向
 `start-cli.sh` 传该参数；Table 数据库应通过 SQL `USE <database>` 选择。对于支持
